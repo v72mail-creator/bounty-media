@@ -23,7 +23,8 @@ jobs:
         env:
           IG_TOKEN: ${{ secrets.IG_TOKEN }}
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
-        run: curl -s "https://graph.facebook.com/v21.0/$IG_USER_ID?fields=username&access_token=$IG_TOKEN" | jq -r '.username // ("TOKEN ERROR: " + (.error.message // "unknown"))'
+        run: |
+          curl -s "https://graph.facebook.com/v21.0/$IG_USER_ID?fields=username&access_token=$IG_TOKEN" | jq -r '.username // ("TOKEN ERROR: " + (.error.message // "unknown"))'
       - name: Publish due stories
         env:
           IG_TOKEN: ${{ secrets.IG_TOKEN }}
