@@ -1,0 +1,61 @@
+name: Scheduled Instagram stories
+
+# Every 30 min: publish every queue/*.txt whose time (Asia/Bangkok, from the file name
+# YYYY-MM-DDTHH-MM__name.txt) has passed, then delete it so nothing is published twice.
+on:
+  schedule:
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ig-stories
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish due stories
+        env:
+          IG_TOKEN: ${{ secrets.IG_TOKEN }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+        run: |
+          set -u
+          G=https://graph.facebook.com/v21.0
+          now=$(TZ=Asia/Bangkok date +%Y-%m-%dT%H-%M)
+          shopt -s nullglob
+          done_any=0
+          for f in $(ls queue/*.txt 2>/dev/null | sort); do
+            stamp=$(basename "$f" | cut -c1-16)
+            [[ "$stamp" > "$now" ]] && continue
+            url=$(head -1 "$f" | tr -d '[:space:]')
+            kind=video_url; [[ "$url" == *.jpg ]] && kind=image_url
+            ok=0
+            for attempt in 1 2 3; do
+              cid=$(curl -s -X POST "$G/$IG_USER_ID/media" --data-urlencode "media_type=STORIES" \
+                    --data-urlencode "$kind=$url" --data-urlencode "access_token=$IG_TOKEN" | jq -r '.id // empty')
+              if [ -n "$cid" ]; then
+                for i in $(seq 1 30); do
+                  st=$(curl -s "$G/$cid?fields=status_code&access_token=$IG_TOKEN" | jq -r '.status_code // empty')
+                  [ "$st" = "FINISHED" ] && break
+                  [ "$st" = "ERROR" ] && break
+                  sleep 5
+                done
+                mid=$(curl -s -X POST "$G/$IG_USER_ID/media_publish" --data-urlencode "creation_id=$cid" \
+                      --data-urlencode "access_token=$IG_TOKEN" | jq -r '.id // empty')
+                if [ -n "$mid" ]; then ok=1; echo "PUBLISHED $f -> $mid"; break; fi
+              fi
+              echo "attempt $attempt failed for $f"; sleep 30
+            done
+            mkdir -p log
+            echo "$(TZ=Asia/Bangkok date '+%F %T') $(basename "$f") $([ $ok = 1 ] && echo "PUBLISHED $mid" || echo FAILED)" >> log/published.log
+            git rm -q "$f"; done_any=1
+          done
+          if [ $done_any = 1 ]; then
+            git config user.name "ig-scheduler"; git config user.email "actions@users.noreply.github.com"
+            git add log; git commit -qm "published due stories"; git push -q
+          fi
